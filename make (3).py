@@ -532,7 +532,7 @@ public class Visuals implements ClientModInitializer {
         }
         static String bindText(String name) {
             Integer key = BINDS.get(name);
-            return key == null ? "не назначен" : InputConstants.getKey(key, 0).getDisplayName().getString();
+            return key == null ? "не назначен" : InputConstants.Type.KEYSYM.getOrCreate(key).getDisplayName().getString();
         }
 
         @Override
