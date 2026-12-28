@@ -101,6 +101,7 @@ public class Visuals implements ClientModInitializer {
     static int logTicks = 0;
     static int combatTicks = 0;
     static final Map<String, Integer> POPS = new LinkedHashMap<>();
+    static final Map<String, Integer> MENU_BINDS = Menu.BINDS;
 
     public static void totemPop(String name) {
         POPS.merge(name, 1, Integer::sum);
@@ -140,6 +141,7 @@ public class Visuals implements ClientModInitializer {
             zoom = Boolean.parseBoolean(p.getProperty("zoom", "true"));
             pickup = Boolean.parseBoolean(p.getProperty("pickup", "true"));
             hitFx = Math.floorMod(Integer.parseInt(p.getProperty("hitFx", "1")), FX_NAMES.length);
+            for (String key : p.stringPropertyNames()) if (key.startsWith("bind.")) MENU_BINDS.put(key.substring(5), Integer.parseInt(p.getProperty(key)));
         } catch (IOException | NumberFormatException ignored) {
         }
     }
@@ -172,6 +174,7 @@ public class Visuals implements ClientModInitializer {
         p.setProperty("zoom", String.valueOf(zoom));
         p.setProperty("pickup", String.valueOf(pickup));
         p.setProperty("hitFx", String.valueOf(hitFx));
+        for (var e : MENU_BINDS.entrySet()) p.setProperty("bind." + e.getKey(), String.valueOf(e.getValue()));
         try (var out = Files.newOutputStream(file())) {
             p.store(out, "Visuals");
         } catch (IOException ignored) {
@@ -204,6 +207,19 @@ public class Visuals implements ClientModInitializer {
         boolean down = InputConstants.isKeyDown(mc.getWindow(), InputConstants.KEY_RSHIFT);
         if (down && !shiftWasDown && mc.screen == null && mc.player != null) mc.setScreen(new Menu());
         shiftWasDown = down;
+        for (var e : Menu.BINDS.entrySet()) {
+            boolean pressed = InputConstants.isKeyDown(mc.getWindow(), e.getValue());
+            boolean was = Menu.BIND_WAS_DOWN.getOrDefault(e.getKey(), false);
+            if (pressed && !was && mc.screen == null) {
+                for (int t = 0; t < Menu.TABS.length; t++) {
+                    int oldTab = Menu.tab; Menu.tab = t;
+                    for (Opt opt : Menu.options()) if (opt.name().equals(e.getKey())) opt.action().run();
+                    Menu.tab = oldTab;
+                }
+                save();
+            }
+            Menu.BIND_WAS_DOWN.put(e.getKey(), pressed);
+        }
 
         boolean zooming = zoom && mc.player != null && mc.screen == null
                 && InputConstants.isKeyDown(mc.getWindow(), InputConstants.KEY_C);
@@ -463,135 +479,161 @@ public class Visuals implements ClientModInitializer {
 
     static class Menu extends Screen {
         static final String[] TABS = {"Прицел", "Экран", "Мир", "Прочее"};
-        static final int ACCENT = 0xFF19D3AE, W = 388, H = 180;
-        static int tab = 0;
+        static final int ACCENT = 0xFFB52CFF, W = 520, H = 300;
+        static int tab = 0, selected = -1;
+        static boolean binding = false;
+        static final Map<String, Integer> BINDS = new LinkedHashMap<>();
+        static final Map<String, Boolean> BIND_WAS_DOWN = new LinkedHashMap<>();
 
-        Menu() {
-            super(Component.literal("Lose Visuals"));
-        }
+        Menu() { super(Component.literal("Lose Visuals")); }
 
         static List<Opt> options() {
             if (tab == 0) return List.of(
                 flag("Прицел", () -> cross, () -> cross = !cross),
-                pick("Цвет", () -> COLOR_NAMES[color], () -> color = (color + 1) % COLORS.length),
-                pick("Длина", () -> String.valueOf(size), () -> size = next(size, 2, 12)),
-                pick("Отступ", () -> String.valueOf(gap), () -> gap = next(gap, 0, 6)),
-                flag("Дальний прицел", () -> scope, () -> scope = !scope));
+                pick("Цвет прицела", () -> COLOR_NAMES[color], () -> color = (color + 1) % COLORS.length),
+                pick("Длина прицела", () -> String.valueOf(size), () -> size = next(size, 2, 12)),
+                pick("Отступ прицела", () -> String.valueOf(gap), () -> gap = next(gap, 0, 6)),
+                flag("Прицел при натяжении", () -> scope, () -> scope = !scope));
             if (tab == 1) return List.of(
                 flag("Клавиши", () -> keys, () -> keys = !keys),
-                flag("FPS, XYZ, пинг", () -> info, () -> info = !info),
-                flag("Броня", () -> items, () -> items = !items),
-                flag("Таймеры", () -> timers, () -> timers = !timers),
-                flag("Тотемы", () -> totems, () -> totems = !totems),
-                flag("Подсветка", () -> mark, () -> mark = !mark),
-                flag("Метка смерти", () -> death, () -> death = !death),
-                flag("Состояния", () -> states, () -> states = !states));
-            if (tab == 3) return List.of(
-                flag("Zoom (клавиша C)", () -> zoom, () -> zoom = !zoom),
-                flag("Лог предметов", () -> pickup, () -> pickup = !pickup),
-                flag("PvP-сейв", () -> safe, () -> safe = !safe),
-                pick("Замок слота", () -> lockSlot == 0 ? "выкл" : String.valueOf(lockSlot), () -> lockSlot = next(lockSlot, 0, 9)),
-                flag("Стример-режим", () -> streamer, () -> streamer = !streamer));
+                flag("FPS / XYZ / Ping", () -> info, () -> info = !info),
+                flag("Броня и предметы", () -> items, () -> items = !items),
+                flag("Таймеры эффектов", () -> timers, () -> timers = !timers),
+                flag("Счётчик тотемов", () -> totems, () -> totems = !totems),
+                flag("Подсветка слотов", () -> mark, () -> mark = !mark),
+                flag("Координаты смерти", () -> death, () -> death = !death),
+                flag("Статус игрока", () -> states, () -> states = !states));
             if (tab == 2) return List.of(
-                flag("Яркость", () -> bright, () -> bright = !bright),
-                pick("Небо", () -> SKY_NAMES[sky], () -> sky = (sky + 1) % SKY.length),
-                pick("Рука вбок", () -> String.valueOf(handX), () -> handX = next(handX, -5, 5)),
-                pick("Рука вверх", () -> String.valueOf(handY), () -> handY = next(handY, -5, 5)),
+                flag("Полная яркость", () -> bright, () -> bright = !bright),
+                pick("Цвет неба", () -> SKY_NAMES[sky], () -> sky = (sky + 1) % SKY.length),
+                pick("Сдвиг руки X", () -> String.valueOf(handX), () -> handX = next(handX, -5, 5)),
+                pick("Сдвиг руки Y", () -> String.valueOf(handY), () -> handY = next(handY, -5, 5)),
                 pick("Размер руки", () -> handSize * 10 + "%", () -> handSize = next(handSize, 5, 15)),
                 flag("Круги прыжка", () -> circles, () -> circles = !circles),
-                flag("След", () -> trail, () -> trail = !trail),
-                pick("Удар", () -> FX_NAMES[hitFx], () -> hitFx = (hitFx + 1) % FX_NAMES.length));
+                flag("След движения", () -> trail, () -> trail = !trail),
+                pick("Эффект попадания", () -> FX_NAMES[hitFx], () -> hitFx = (hitFx + 1) % FX_NAMES.length));
             return List.of(
-                flag("PvP-сейв", () -> safe, () -> safe = !safe),
-                pick("Замок слота", () -> lockSlot == 0 ? "выкл" : String.valueOf(lockSlot), () -> lockSlot = next(lockSlot, 0, 9)),
+                flag("Zoom (C)", () -> zoom, () -> zoom = !zoom),
+                flag("Лог подобранных вещей", () -> pickup, () -> pickup = !pickup),
+                flag("PvP-защита выхода", () -> safe, () -> safe = !safe),
+                pick("Зафиксированный слот", () -> lockSlot == 0 ? "выкл" : String.valueOf(lockSlot), () -> lockSlot = next(lockSlot, 0, 9)),
                 flag("Стример-режим", () -> streamer, () -> streamer = !streamer));
         }
 
-        int left() {
-            return (width - W) / 2;
-        }
-
-        int top() {
-            return (height - H) / 2;
-        }
-
-        static void round(GuiGraphics g, int x, int y, int w, int h, int c) {
-            g.fill(x + 2, y, x + w - 2, y + 1, c);
-            g.fill(x + 1, y + 1, x + w - 1, y + 2, c);
-            g.fill(x, y + 2, x + w, y + h - 2, c);
-            g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, c);
-            g.fill(x + 2, y + h - 1, x + w - 2, y + h, c);
-        }
-
+        int left() { return (width - W) / 2; }
+        int top() { return (height - H) / 2; }
         static boolean inside(double mx, double my, int x, int y, int w, int h) {
             return mx >= x && mx < x + w && my >= y && my < y + h;
+        }
+        static void panel(GuiGraphics g, int x, int y, int w, int h, int c) {
+            g.fill(x, y, x+w, y+h, c);
+            g.fill(x, y, x+w, y+1, 0xFF34303D);
+            g.fill(x, y+h-1, x+w, y+h, 0xFF111016);
+        }
+        static String bindText(String name) {
+            Integer key = BINDS.get(name);
+            return key == null ? "не назначен" : InputConstants.getKey(key, 0).getDisplayName().getString();
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            super.render(g, mouseX, mouseY, delta);
-            int x = left(), y = top();
-            round(g, x, y, W, H, 0xF0101418);
-            g.drawString(font, "LOSE VISUALS", x + 12, y + 12, ACCENT);
-            g.fill(x + 10, y + 28, x + W - 10, y + 29, 0xFF252C33);
-            for (int i = 0; i < TABS.length; i++) {
-                int ty = y + 36 + i * 24;
-                boolean hover = inside(mouseX, mouseY, x + 8, ty, 82, 20);
-                if (i == tab || hover) round(g, x + 8, ty, 82, 20, i == tab ? 0xFF17332F : 0xFF1A2026);
-                if (i == tab) g.fill(x + 8, ty + 4, x + 10, ty + 16, ACCENT);
-                g.drawString(font, TABS[i], x + 18, ty + 6, i == tab ? 0xFFFFFFFF : 0xFF8B949E);
+            g.fill(0, 0, width, height, 0x9906070B);
+            int x=left(), y=top();
+            panel(g,x,y,W,H,0xF014141B);
+            g.fill(x,y,x+W,y+3,ACCENT);
+            g.drawString(font,"LOSE VISUALS",x+16,y+14,0xFFFFFFFF);
+            g.drawString(font,"CLIENT SETTINGS  /  RIGHT SHIFT",x+132,y+14,0xFF898493);
+            g.drawString(font,"v1.7",x+W-42,y+14,ACCENT);
+            g.fill(x+12,y+34,x+W-12,y+35,0xFF34303D);
+
+            for(int i=0;i<TABS.length;i++){
+                int ty=y+47+i*34;
+                boolean active=i==tab;
+                if(active || inside(mouseX,mouseY,x+12,ty,112,28))
+                    panel(g,x+12,ty,112,28,active?0xFF30203B:0xFF202027);
+                if(active) g.fill(x+12,ty,x+15,ty+28,ACCENT);
+                g.drawString(font,TABS[i],x+25,ty+10,active?0xFFFFFFFF:0xFFAAA6B2);
             }
-            List<Opt> list = options();
-            for (int i = 0; i < list.size(); i++) {
-                Opt o = list.get(i);
-                int cx = x + 98 + (i % 2) * 142, cy = y + 36 + (i / 2) * 34;
-                round(g, cx, cy, 138, 30, inside(mouseX, mouseY, cx, cy, 138, 30) ? 0xFF232B33 : 0xFF1A2026);
-                g.drawString(font, o.name(), cx + 8, cy + (o.value() == null ? 11 : 5), 0xFFE6EDF3);
-                if (o.value() != null) {
-                    g.drawString(font, o.value().get(), cx + 8, cy + 17, ACCENT);
-                } else {
-                    boolean on = o.on().getAsBoolean();
-                    round(g, cx + 110, cy + 9, 22, 12, on ? ACCENT : 0xFF39424C);
-                    round(g, cx + (on ? 121 : 111), cy + 10, 10, 10, 0xFFFFFFFF);
+            g.drawString(font,"МОДУЛИ",x+140,y+47,0xFFAAA6B2);
+            List<Opt> list=options();
+            int listX=x+138, listY=y+65, rowH=27;
+            for(int i=0;i<list.size();i++){
+                Opt o=list.get(i);
+                int ry=listY+i*rowH;
+                boolean active=o.on()!=null && o.on().getAsBoolean();
+                boolean hover=inside(mouseX,mouseY,listX,ry,190,23);
+                panel(g,listX,ry,190,23,i==selected?0xFF352440:hover?0xFF292630:0xFF1E1D24);
+                g.drawString(font,o.name(),listX+8,ry+8,0xFFE8E5ED);
+                if(o.value()!=null) g.drawString(font,o.value().get(),listX+130,ry+8,ACCENT);
+                else {
+                    g.fill(listX+164,ry+7,listX+182,ry+17,active?ACCENT:0xFF514D59);
+                    g.fill(listX+(active?174:164),ry+8,listX+(active?181:171),ry+16,0xFFFFFFFF);
                 }
             }
+
+            int dx=x+340, dy=y+47;
+            panel(g,dx,dy,166,236,0xFF1D1B23);
+            g.drawString(font,"НАСТРОЙКИ",dx+12,dy+12,ACCENT);
+            if(selected>=0 && selected<list.size()){
+                Opt o=list.get(selected);
+                g.drawString(font,o.name(),dx+12,dy+36,0xFFFFFFFF);
+                g.drawString(font,o.value()==null?(o.on().getAsBoolean()?"Включено":"Выключено"):o.value().get(),dx+12,dy+54,0xFFBFB9C8);
+                g.drawString(font,"ЛКМ по пункту:",dx+12,dy+82,0xFFAAA6B2);
+                g.drawString(font,"изменить значение",dx+12,dy+95,0xFFAAA6B2);
+                g.drawString(font,"ПКМ по пункту:",dx+12,dy+119,0xFFAAA6B2);
+                g.drawString(font,"выбрать для бинда",dx+12,dy+132,0xFFAAA6B2);
+                g.fill(dx+10,dy+154,dx+156,dy+155,0xFF3A3541);
+                g.drawString(font,"КЛАВИША",dx+12,dy+166,0xFFAAA6B2);
+                g.drawString(font,bindText(o.name()),dx+12,dy+182,0xFFFFFFFF);
+                boolean hover=inside(mouseX,mouseY,dx+10,dy+204,146,23);
+                panel(g,dx+10,dy+204,146,23,hover?0xFF51315F:0xFF30203B);
+                g.drawCenteredString(font,binding?"НАЖМИ КЛАВИШУ":"НАЗНАЧИТЬ БИНД",dx+83,dy+212,0xFFFFFFFF);
+            } else {
+                g.drawString(font,"Выбери модуль",dx+12,dy+42,0xFFFFFFFF);
+                g.drawString(font,"слева, чтобы увидеть",dx+12,dy+59,0xFFAAA6B2);
+                g.drawString(font,"его параметры и бинды.",dx+12,dy+73,0xFFAAA6B2);
+            }
+            g.drawString(font,"ЛКМ — включить / изменить    ПКМ — настройки",x+16,y+H-16,0xFF8E8998);
         }
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-            double mx = event.x(), my = event.y();
-            int x = left(), y = top();
-            for (int i = 0; i < TABS.length; i++) {
-                if (inside(mx, my, x + 8, y + 36 + i * 24, 82, 20)) {
-                    tab = i;
-                    return true;
+            double mx=event.x(), my=event.y();
+            int x=left(), y=top();
+            for(int i=0;i<TABS.length;i++){
+                if(inside(mx,my,x+12,y+47+i*34,112,28)){
+                    tab=i; selected=-1; binding=false; return true;
                 }
             }
-            List<Opt> list = options();
-            for (int i = 0; i < list.size(); i++) {
-                if (inside(mx, my, x + 98 + (i % 2) * 142, y + 36 + (i / 2) * 34, 138, 30)) {
-                    list.get(i).action().run();
-                    save();
-                    return true;
+            List<Opt> list=options();
+            int lx=x+138, ly=y+65;
+            for(int i=0;i<list.size();i++){
+                if(inside(mx,my,lx,ly+i*27,190,23)){
+                    selected=i;
+                    if(event.button()==1){ binding=false; return true; }
+                    list.get(i).action().run(); save(); return true;
                 }
             }
-            return super.mouseClicked(event, doubleClick);
+            int dx=x+340, dy=y+47;
+            if(selected>=0 && inside(mx,my,dx+10,dy+204,146,23)){
+                binding=true; return true;
+            }
+            return super.mouseClicked(event,doubleClick);
         }
 
         @Override
         public boolean keyPressed(KeyEvent event) {
-            if (event.key() == InputConstants.KEY_RSHIFT) {
-                shiftWasDown = true;
-                onClose();
-                return true;
+            if(binding && selected>=0){
+                Opt o=options().get(selected);
+                if(event.key()==256){ BINDS.remove(o.name()); }
+                else { BINDS.put(o.name(),event.key()); }
+                binding=false; save(); return true;
             }
+            if(event.key()==InputConstants.KEY_RSHIFT){ shiftWasDown=true; onClose(); return true; }
             return super.keyPressed(event);
         }
-
-        @Override
-        public boolean isPauseScreen() {
-            return false;
-        }
+        @Override public void onClose(){ save(); super.onClose(); }
+        @Override public boolean isPauseScreen(){ return false; }
     }
 }
 """)
